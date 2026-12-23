@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>A bouquet in words</title>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@1,600&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#050507}
+canvas{display:block;touch-action:none}
+#panel{position:fixed;left:14px;bottom:calc(14px + env(safe-area-inset-bottom,0px));display:grid;gap:8px;padding:12px;border-radius:16px;background:#ffffff0d;border:1px solid #ffffff1f;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:#f6e9ee;font:italic 16px "Cormorant Garamond",Georgia,serif}
+#panel div{display:flex;gap:6px;flex-wrap:wrap}
+button{font:inherit;color:inherit;background:none;border:1px solid #ffffff2b;border-radius:99px;padding:5px 11px;cursor:pointer}
+button[aria-pressed=true]{background:#ffffff26;border-color:#ffffff70}
+button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+</style>
+</head>
+<body>
+<nav id="panel" aria-label="Bouquet controls">
+  <div id="pals"><button data-p="0" aria-pressed="true">Red rose</button><button data-p="1" aria-pressed="false">Pastel pink</button><button data-p="2" aria-pressed="false">Lavender</button></div>
+  <div><button id="spin" aria-pressed="true">Auto-rotate</button><button id="reset">Reset view</button></div>
+</nav>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+const WORDS=["I love you","Forever","Always","Je t’aime","أحبك","Te amo","愛してる"];
+const PALETTES=[["#8f0028","#ff1744","#ff4fa8"],["#d9567f","#ff9dbb","#ffe0ea"],["#5b2bb5","#a875ff","#eac9ff"]];
+const V=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z), R=(a=0,b=1)=>a+Math.random()*(b-a);
+
+function atlas(){
+  const c=document.createElement("canvas");c.width=c.height=1024;
+  const g=c.getContext("2d");g.textAlign="center";g.textBaseline="middle";g.fillStyle=g.shadowColor="#fff";
+  WORDS.forEach((w,i)=>{
+    const x=(i%2)*512+256,y=Math.floor(i/2)*256+128;
+    let s=150;
+    do{g.font=`italic 600 ${s}px "Cormorant Garamond",Georgia,serif`;s-=4}while(g.measureText(w).width>470);
+    g.shadowBlur=18;g.fillText(w,x,y);g.shadowBlur=0;g.fillText(w,x,y);
+  });
+  const d=g.createRadialGradient(768,896,0,768,896,120);
+  d.addColorStop(0,"#fff");d.addColorStop(.25,"#fff9");d.addColorStop(1,"#fff0");
+  g.fillStyle=d;g.fillRect(640,768,256,256);
+  return new THREE.CanvasTexture(c);
+}
+
+// one record per textured quad
+const items=[];
+const dummy=new THREE.Object3D(), basis=new THREE.Matrix4();
+function add(f,u,v,kind,t,size,alpha,dot){
+  const p=f(u,v), x=f(u,v+.01).sub(f(u,v-.01)).normalize(), y=f(u+.005,v).sub(f(u-.005,v)).normalize();
+  const z=V().crossVectors(x,y).normalize();y.crossVectors(z,x);
+  dummy.quaternion.setFromRotationMatrix(basis.makeBasis(x,y,z));
+  dummy.position.copy(p);
+  dummy.scale.set(size,dot?size:size*.5,1);dummy.updateMatrix();
+  items.push({m:dummy.matrix.clone(),info:[dot?7:Math.floor(R(0,7)),t,kind,alpha]});
+}
+
+function rose(center,tilt,scale){
+  const q=new THREE.Quaternion().setFromUnitVectors(V(0,1,0),tilt.clone().normalize());
+  const N=20;
+  for(let i=0;i<N;i++){
+    const k=i/(N-1), a=i*2.39996;
+    const f=(u,v)=>{
+      const half=(.95+.25*k)*Math.sqrt(Math.max(0,Math.sin(Math.PI*(.08+u*.74))));
+      const r=(.1+.72*k)*Math.pow(Math.sin(Math.max(0,u)*1.5708),.8)+.28*k*Math.pow(u,5)+.015*Math.sin(v*7+i)*u;
+      const h=(.78-.38*k)*Math.pow(Math.max(0,u),1.4)-.16*u*u*Math.pow(v,4)-.18*k*k*Math.pow(u,6);
+      const b=a+v*half;
+      return V(r*Math.cos(b),h-.3,r*Math.sin(b)).multiplyScalar(scale).applyQuaternion(q).add(center);
+    };
+    for(let n=0;n<34;n++){const u=Math.pow(R(.04),.6),v=R(-.9,.9);add(f,u,v,0,u*.75+k*.25,R(.15,.24)*scale,.6)}
+    for(let n=0;n<46;n++)add(f,R(.97),R(-1,1),0,.95,R(.035,.06)*scale,.75,true);       // bright rim
+    for(let n=0;n<30;n++)add(f,R(.1),R(-1,1),0,R(),R(.03,.05)*scale,.45,true);         // body dust
+  }
+}
+
+function leaf(base,dir,len){
+  const d=dir.clone().normalize(), s=V().crossVectors(d,V(0,1,0)).normalize(), n=V().crossVectors(s,d);
+  const f=(u,v)=>{
+    const w=.34*len*Math.pow(Math.max(0,Math.sin(Math.PI*u)),.8)*(1-.3*u);
+    return base.clone().addScaledVector(d,u*len).addScaledVector(s,v*w).addScaledVector(n,Math.abs(v)*w*.45-u*u*len*.25);
+  };
+  for(let i=0;i<70;i++)add(f,R(.05,.95),R(-.85,.85),1,R(),R(.1,.17),.6);
+  for(let i=0;i<120;i++)add(f,R(),i%3?(i%2?1:-1):0,1,.9,.045,.7,true);
+}
+
+function stem(curve){
+  const f=(u,v)=>{
+    const p=curve.getPoint(Math.min(1,Math.max(0,u))),a=v*Math.PI;
+    return p.add(V(Math.cos(a)*.035,0,Math.sin(a)*.035));
+  };
+  for(let i=0;i<260;i++)add(f,i/260,R(-1,1),1,R(),.055,.75,true);
+  for(let i=0;i<34;i++){ // words run up the stem
+    const u=i/34,p=curve.getPoint(u),t=curve.getTangent(u);
+    dummy.position.copy(p);dummy.quaternion.setFromUnitVectors(V(1,0,0),t);dummy.scale.set(.2,.1,1);dummy.updateMatrix();
+    items.push({m:dummy.matrix.clone(),info:[Math.floor(R(0,7)),R(),1,.7]});
+  }
+}
+
+function ribbon(){
+  const ring=(u,v)=>{const a=u*Math.PI*2,r=.4+.04*Math.sin(a*3+v*2);return V(r*Math.cos(a),-1.3+v*.17+.07*Math.sin(a),r*Math.sin(a))};
+  const tail=s=>(u,v)=>V(s*(.1+u*.95+.12*Math.sin(u*6)),-1.3-u*1.25+.15*Math.sin(u*4)+v*.11,.43+.25*Math.sin(u*5+s));
+  const bow=s=>(u,v)=>{const a=u*Math.PI*2;return V(s*.42*(1-Math.cos(a)),-1.3+.2*Math.sin(a)+v*.09*Math.sin(u*Math.PI),.44+.1*Math.sin(a))};
+  [[ring,500],[tail(1),200],[tail(-1),200],[bow(1),170],[bow(-1),170]].forEach(([f,n])=>{
+    for(let i=0;i<n;i++){
+      add(f,R(),R(-.8,.8),2,R(),R(.11,.18),.45);
+      add(f,R(),i%2?1:-1,2,.9,.035,.8,true);
+    }
+  });
+}
+
+function start(){
+  const renderer=new THREE.WebGLRenderer({antialias:true});
+  renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setClearColor(0x050507);
+  document.body.prepend(renderer.domElement);
+  const scene=new THREE.Scene(), bouquet=new THREE.Group();scene.add(bouquet);
+  const camera=new THREE.PerspectiveCamera(42,1,.1,100);
+  const controls=new THREE.OrbitControls(camera,renderer.domElement);
+  Object.assign(controls,{enableDamping:true,enablePan:false,minDistance:3,maxDistance:22});
+
+  const heads=[[0,1.65,0],[1.25,1.05,.35],[-1.25,1.1,.2],[.3,.95,1.15],[-.2,1.2,-1.2]].map(a=>V(...a));
+  heads.forEach((h,i)=>{
+    const tilt=V(h.x*.55,1,h.z*.55);
+    rose(h,tilt,i?.82:.95);
+    const neck=h.clone().addScaledVector(tilt.normalize(),-.25);
+    const knot=V(h.x*.08,-1.3,h.z*.08);
+    const upper=new THREE.QuadraticBezierCurve3(knot,V(h.x*.25,-.1,h.z*.25),neck);
+    stem(upper);
+    stem(new THREE.LineCurve3(V(-h.x*.28,-2.5,-h.z*.28),knot));
+    const out=V(h.x||-.7,.35,h.z||.7).normalize();
+    leaf(upper.getPoint(.45),out,.95);
+    leaf(upper.getPoint(.65),V(-out.z,.3,out.x),.7);
+  });
+  ribbon();
+
+  const geo=new THREE.PlaneGeometry(1,1);
+  geo.setAttribute("info",new THREE.InstancedBufferAttribute(new Float32Array(items.flatMap(i=>i.info)),4));
+  const U={map:{value:atlas()},time:{value:0},c0:{value:new THREE.Color()},c1:{value:new THREE.Color()},c2:{value:new THREE.Color()}};
+  const mat=new THREE.ShaderMaterial({
+    uniforms:U,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,
+    vertexShader:`attribute vec4 info;uniform float time;uniform vec3 c0,c1,c2;varying vec2 vUv;varying vec4 col;
+    void main(){
+      float cell=info.x;
+      vUv=(uv+vec2(mod(cell,2.),3.-floor(cell/2.)))*vec2(.5,.25);
+      if(cell>6.5) vUv=vec2(.75,.125)+(uv-.5)*vec2(.25);
+      float t=info.y;
+      vec3 c=t<.55?mix(c0,c1,t/.55):mix(c1,c2,(t-.55)/.45);
+      if(info.z>.5) c=mix(vec3(0.,.32,.18),vec3(.15,.95,.5),t);
+      if(info.z>1.5) c=mix(c2,vec3(1.,.86,.74),t*.6);
+      col=vec4(c,info.w*(.88+.12*sin(time*1.6+t*20.+cell)));
+      vec4 p=instanceMatrix*vec4(position,1.);
+      float h=max(p.y+1.3,0.);
+      p.xz*=1.+.018*sin(time*1.1)*h;
+      p.x+=.035*sin(time*.8)*h; p.z+=.025*cos(time*.65)*h;
+      gl_Position=projectionMatrix*modelViewMatrix*p;
+    }`,
+    fragmentShader:`uniform sampler2D map;varying vec2 vUv;varying vec4 col;
+    void main(){float a=texture2D(map,vUv).a*col.a;if(a<.02)discard;gl_FragColor=vec4(col.rgb,a);}`
+  });
+  const mesh=new THREE.InstancedMesh(geo,mat,items.length);
+  items.forEach((it,i)=>mesh.setMatrixAt(i,it.m));
+  mesh.frustumCulled=false;bouquet.add(mesh);
+
+  // soft halo behind each bloom
+  const gc=document.createElement("canvas");gc.width=gc.height=128;
+  const g=gc.getContext("2d"),grad=g.createRadialGradient(64,64,0,64,64,64);
+  grad.addColorStop(0,"#fff");grad.addColorStop(1,"#fff0");g.fillStyle=grad;g.fillRect(0,0,128,128);
+  const halo=new THREE.SpriteMaterial({map:new THREE.CanvasTexture(gc),transparent:true,opacity:.16,blending:THREE.AdditiveBlending,depthWrite:false});
+  heads.forEach(h=>{const s=new THREE.Sprite(halo);s.position.copy(h);s.scale.set(2.2,2.2,1);bouquet.add(s)});
+
+  const still=matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let spin=!still;
+  const spinBtn=document.getElementById("spin");spinBtn.setAttribute("aria-pressed",spin);
+  spinBtn.onclick=()=>{spin=!spin;spinBtn.setAttribute("aria-pressed",spin)};
+  function palette(i){
+    PALETTES[i].forEach((c,n)=>U["c"+n].value.set(c));halo.color.set(PALETTES[i][1]);
+    document.querySelectorAll("[data-p]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.p==i));
+  }
+  document.getElementById("pals").onclick=e=>{if(e.target.dataset.p)palette(+e.target.dataset.p)};
+  function reset(){
+    const d=Math.max(8.2,6/camera.aspect);
+    bouquet.rotation.y=0;controls.target.set(0,-.1,0);camera.position.set(0,d*.22,d);controls.update();
+  }
+  document.getElementById("reset").onclick=reset;
+  function resize(){renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix()}
+  addEventListener("resize",resize);resize();reset();palette(0);
+
+  const clock=new THREE.Clock();
+  renderer.setAnimationLoop(()=>{
+    const dt=Math.min(clock.getDelta(),.05);
+    if(!still)U.time.value+=dt;
+    if(spin)bouquet.rotation.y+=dt*.18;
+    controls.update();renderer.render(scene,camera);
+  });
+}
+
+// wait briefly for the web font so the atlas uses it
+Promise.race([document.fonts.load('italic 600 80px "Cormorant Garamond"'),new Promise(r=>setTimeout(r,1500))]).catch(()=>{}).then(start);
+</script>
+</body>
+</html>
